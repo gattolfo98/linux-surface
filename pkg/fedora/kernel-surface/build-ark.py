@@ -2,15 +2,103 @@
 
 import argparse
 import functools
+import glob
 import operator
 import os
+import re
 import shutil
 import subprocess
+import tempfile
 import time
 
 
 def system(cmd: str) -> None:
     subprocess.run(cmd, shell=True, check=True)
+
+
+def output(*cmd: str, stdin=None) -> str:
+    return subprocess.run(
+        cmd, stdin=stdin, check=True, capture_output=True, text=True
+    ).stdout
+
+
+def ark_subjects(tag: str) -> set:
+    """
+    The subjects of the commits that a kernel-ark tag carries on top of the
+    stable release it is based on, e.g. v7.3.9..kernel-7.3.9-0.
+
+    Fedora backports upstream fixes that we carry as well (e.g. the IPU6
+    camera fixes for the Surface Pro 8 and 9), and applying them a second
+    time either fails or, worse, duplicates table entries.
+    """
+    base = "v%s" % tag.split("-")[1]
+
+    try:
+        log = output("git", "log", "--no-merges", "--format=%s", "%s..%s" % (base, tag))
+    except subprocess.CalledProcessError:
+        print("Could not list the commits in %s..%s, applying all patches" % (base, tag))
+        return set()
+
+    return set(log.splitlines())
+
+
+def apply_patches(patch: str, skip: set) -> None:
+    """
+    Apply an mbox one commit at a time, leaving out the commits whose subject
+    is in skip, i.e. the ones kernel-ark already has.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        count = int(output("git", "mailsplit", "-o%s" % tmp, patch))
+
+        for i in range(1, count + 1):
+            mail = os.path.join(tmp, "%04d" % i)
+
+            with open(mail, "rb") as f:
+                info = output(
+                    "git",
+                    "mailinfo",
+                    os.path.join(tmp, "msg"),
+                    os.path.join(tmp, "patch"),
+                    stdin=f,
+                )
+
+            subject = ""
+            for line in info.splitlines():
+                if line.startswith("Subject: "):
+                    subject = line[len("Subject: "):]
+
+            if subject in skip:
+                print("Skipping '%s': already in %s" % (subject, args.package_tag))
+                continue
+
+            system("git am -3 '%s'" % mail)
+
+
+def release_patches() -> list:
+    """
+    Fedora applies the patches in redhat/patches only when it builds the
+    kernel for some releases (see redhat/fedora-stable-release.sh), to keep
+    defaults that the userspace of older releases relies on (e.g. AF_ALG
+    stays unrestricted on Fedora 44 and older). Do the same for the release
+    we are building on.
+    """
+    script = "redhat/fedora-stable-release.sh"
+
+    try:
+        release = int(output("rpm", "--eval", "%{?fedora}").strip())
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        return []
+
+    if not os.path.exists(script):
+        return []
+
+    with open(script) as f:
+        match = re.search(r"^\s*%d\)(.*?);;" % release, f.read(), re.M | re.S)
+
+    if not match or "ApplyPatches=1" not in match.group(1):
+        return []
+
+    return sorted(glob.glob(os.path.realpath("redhat/patches/*.patch")))
 
 
 parser = argparse.ArgumentParser(usage="Build a patched Fedora kernel")
@@ -111,9 +199,15 @@ system("git clean -dfx")
 system("git checkout -b 'build/%s'" % time.time())
 system("git reset --hard '%s'" % args.package_tag)
 
-# Apply patches
-for patch in patches:
+# Apply the release specific patches of kernel-ark, like Fedora does
+for patch in release_patches():
     system("git am -3 '%s'" % patch)
+
+# Apply patches, except the commits kernel-ark already carries
+skip = ark_subjects(args.package_tag)
+
+for patch in patches:
+    apply_patches(patch, skip)
 
 # Copy files
 for file in files:
