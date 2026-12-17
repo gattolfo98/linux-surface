@@ -1,7 +1,7 @@
-From a91d7e51d63ffab287ffe9bfc8f7786792604b3f Mon Sep 17 00:00:00 2001
+From 2ec12934b7668170195e4626a3c330abb62b754d Mon Sep 17 00:00:00 2001
 From: Dorian Stoll <dorian.stoll@tmsp.io>
 Date: Tue, 30 Sep 2025 20:14:00 +0200
-Subject: [PATCH 5/6] Pull in intel-vsc-firmware
+Subject: [PATCH 5/7] Pull in intel-vsc-firmware
 
 This package contains the IPU3 firmware needed for camera support.
 ---
@@ -9,10 +9,10 @@ This package contains the IPU3 firmware needed for camera support.
  1 file changed, 1 insertion(+)
 
 diff --git a/redhat/kernel.spec.template b/redhat/kernel.spec.template
-index 3c9c6846..22fbc02d 100644
+index 18a15da458..91827f1fcd 100644
 --- a/redhat/kernel.spec.template
 +++ b/redhat/kernel.spec.template
-@@ -1260,6 +1260,7 @@ Requires(pre): %{kernel_prereq}\
+@@ -1224,6 +1224,7 @@ Requires(pre): %{kernel_prereq}\
  Requires(pre): %{initrd_prereq}\
  Requires(pre): ((linux-firmware >= 20150904-56.git6ebf5d57) if linux-firmware)\
  Recommends: linux-firmware\
